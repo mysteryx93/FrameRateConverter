@@ -36,15 +36,13 @@
 ##
 ## @ blkSize     - The block size. Latest MvTools2.dll version from Pinterf supports 6, 8, 12, 16, 24, 32, 48 and 64.
 ##                 Defaults for 4/3 video of height:
-##                 0-359:  8
-##                 360-749: 12
-##                 750-1199: 16
-##                 1200-1699: 24
+##                 0-749:  8
+##                 750-1599: 16
 ##                 1600-2160: 32
 ## 
 ## @ blkSizeV    - The vertical block size. (default = blkSize)
 ## 
-## @ frameDouble - Whether to double the frame rate and preserve original frames (default = True)
+## @ frameDouble - Whether to double the frame rate and preserve original frames (default = True without newNum, else False)
 ##
 ## @ output      - output mode [auto|flow|over|none|raw|mask|skip|diff|stripe] (default = auto)
 ##                 auto=normal artifact masking; flow=interpolation only; over=mask as cyan overlay, stripes mask as yellow; none=ConvertFPS only; raw=raw mask; 
@@ -60,7 +58,7 @@
 ## @ maskOcc     - Occlusion mask threshold, between 0 and 255. 0 to disable occlusion masking. (Default = 125)
 ##
 ## @ skipThr     - The threshold where a block is counted for the skip mask, between 0 and 255. Smaller = stronger.
-##                 Must be smaller (stronger) than maskThr. (Default = 55)
+##                 Must be smaller (stronger) than maskThr. (Default = 45)
 ##
 ## @ blendOver   - Try fallback block size when artifacts cover more than specified threshold, or 0 to disable.
 ##                 If it fails again, it will revert to frame blending. (default = 70)
@@ -70,7 +68,7 @@
 ##                 
 ## @ stp         - Stripe detection threshold, or 0 to disable. Frame blending will be applied to detected stripes. (default=35)
 ##
-## @ dct         - Overrides DCT parameter for MAnalyse (default: Normal=0, Slow=4, Slowest=1)
+## @ dct         - Overrides DCT parameter for MAnalyse (default: Normal=1, Slow=4, Slowest=1)
 ##                 
 ## @ dctRe       - Overrides DCT parameter for MRecalculate (default: Fast=0, Normal=4, Slowest=1)
 ##
@@ -113,22 +111,23 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
     if (oput < 0):
         raise vs.Error("FrameRateConverter: 'output' not one of (auto|flow|none|mask|skip|raw|diff|over) {'" + output + "'}")
     
-    frameDouble = bool(frameDouble) or not bool(newNum)
+    frameDouble = bool(frameDouble) if frameDouble is not None else not bool(newNum)
     newNum      = C.fps_num * 2 if frameDouble else (newNum or 60)
     newDen      = C.fps_den if frameDouble else (newDen or 1)
     if newNum == C.fps_num * 2 and newDen == C.fps_den:
         frameDouble = True
     defH        = max(C.height, C.width//4*3)
-    blkSize     = blkSize or (8 if defH<360 else 12 if defH<750 else 16 if defH<1200 else 24 if defH<1600 else 32)
+    blkSize     = blkSize or (8 if defH<750 else 16 if defH<1600 else 32) # MVTools for VapourSynth has no 12 and 24
     blkSizeV    = blkSizeV or blkSize
-    maskThr     = maskThr or (80 if pset==P_RIFE or pset==P_RIFEANIME else 95)
-    maskOcc     = (maskOcc or 125) if maskThr > 0 else 0
-    blendOver   = blendOver or (40 if pset==P_ANIME else 70)
-    skipOver    = skipOver or (140 if pset==P_ANIME else 210)
+    maskThr     = maskThr if maskThr is not None else (80 if pset==P_RIFE or pset==P_RIFEANIME else 95)
+    artifactMask = maskThr > 0
+    maskOcc     = (maskOcc if maskOcc is not None else 125) if artifactMask else 0
+    blendOver   = blendOver if blendOver is not None else (40 if pset==P_ANIME or pset==P_RIFEANIME else 70)
+    skipOver    = skipOver if skipOver is not None else (140 if pset==P_ANIME or pset==P_RIFEANIME else 210)
     calcPrefilter = bool(prefilter)
     prefilter   = prefilter or C
-    rife        = rife or (2 if pset==P_RIFE or pset==P_RIFEANIME else 0)
-    rifeModel   = rifeModel or (2 if pset==P_RIFEANIME else 1)
+    rife        = rife if rife is not None else (2 if pset==P_RIFE or pset==P_RIFEANIME else 0)
+    rifeModel   = rifeModel if rifeModel is not None else (2 if pset==P_RIFEANIME else 1)
     if rife>0 and frameDouble:
         rife = 1
 
@@ -136,8 +135,8 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
     if pset == P_ANIME or pset == P_RIFE or pset == P_RIFEANIME:
         pset = P_SLOW
     recalculate = pset <= P_FAST
-    dctRe       = (dctRe or dct or (1 if pset<=P_SLOWEST else 4 if pset<=P_NORMAL else 0)) if recalculate else 0
-    dct         = dct or 1 if pset<=P_SLOWEST else 4 if pset<=P_SLOW else 1
+    dctRe       = (dctRe if dctRe is not None else dct if dct is not None else (1 if pset<=P_SLOWEST else 4 if pset<=P_NORMAL else 0)) if recalculate else 0
+    dct         = dct if dct is not None else (1 if pset<=P_SLOWEST else 4 if pset<=P_SLOW else 1)
     calcDiff    = pset <= P_SLOWER
     dctDiff     = 0 if pset<=P_SLOWEST else 1
 
@@ -145,7 +144,7 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
         raise vs.Error(f"FrameRateConverter: maskThr must be between 0 and 255 {maskThr:n}")
     if maskOcc < 0 or maskOcc > 255:
         raise vs.Error(f"FrameRateConverter: maskOcc must be between 0 and 255 {maskOcc:n}")
-    if skipThr >= maskThr:
+    if artifactMask and skipThr >= maskThr:
         raise vs.Error("FrameRateConverter: skipThr must be lower (stronger) than maskThr")
     if blendOver < 0 or blendOver > 255:
         raise vs.Error(f"FrameRateConverter: blendOver must be between 0 and 255 {blendOver:n}")
@@ -191,9 +190,9 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
     Flow = core.mv.FlowFPS(C, super, bak, fwd, num=newNum, den=newDen, blend=False, ml=200, mask=2, thscd2=255)
 
     ## "EM" - error or artifact mask
-    EM = EMfwd = EMocc = EM = Blank
+    EM = EMfwd = EMocc = EMstp = Blank
     # Mask: SAD
-    if maskThr > 0:
+    if artifactMask:
         EM = ToGray(C.mv.Mask(bak, ml=255, kind=1, gamma=1/gam, ysc=255, thscd2=skipOver))
         # Mask: Temporal blending
         EMfwd = ToGray(C.mv.Mask(fwd, ml=255, kind=1, gamma=1/gam, thscd2=skipOver))
@@ -216,7 +215,7 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
         Flow2 = core.mv.FlowFPS(C, super, bak2, fwd2, num=newNum, den=newDen, blend=False, ml=200, mask=2, thscd2=255)
 
         # Get raw mask again
-        if maskThr > 0:
+        if artifactMask:
             EM2 = ToGray(C.mv.Mask(bak2, ml=255, kind=1, gamma=1/gam, ysc=255, thscd2=skipOver))
             EMfwd2 = ToGray(C.mv.Mask(fwd2, ml=255, kind=1, gamma=1/gam, thscd2=skipOver))
             EM2 = havs.Overlay(EM2, EMfwd2, opacity=.6, mode="lighten")
@@ -282,7 +281,7 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
         EM = havs.ChangeFPS(EM, newNum, newDen)
         EMskip = havs.ChangeFPS(EMskip, newNum, newDen)
         EMstp = havs.ChangeFPS(EMstp, newNum, newDen)
-        M = core.std.MaskedMerge(Flow, B, EM)
+        M = core.std.MaskedMerge(Flow, B, EM) if artifactMask else Flow
         if stp:
             M = core.std.MaskedMerge(M, B, EMstp)
     else:
@@ -314,7 +313,7 @@ def FrameRateConverter(C, newNum = None, newDen = None, preset = "normal", blkSi
     elif oput == O_FLOW:                            # flow: interpolation only
         R = Flow
     elif oput == O_OVER:                            # over: mask as cyan overlay
-        R = FlowOver
+        R = FlowOver.resize.Bicubic(format=C.format, matrix_s="709").std.CopyFrameProps(Flow) # back to the format and matrix of the source
     elif oput == O_NONE:                            # none: ConvertFPS only
         R = B
     elif oput == O_RAW:                             # raw:  raw mask

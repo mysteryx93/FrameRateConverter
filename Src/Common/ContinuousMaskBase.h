@@ -1,5 +1,6 @@
 #pragma once
 #include "../Environments/Common.h"
+#include "kernels.h"
 #include <cstring>
 #include <cstdint>
 
@@ -13,6 +14,7 @@ private:
 	const int radius;
 	const int thr;
 	const int bitsPerSample;
+	const FrcKernels& kernels;
 
 protected:
 	ContinuousMaskBase(ICommonVideo* _child, const ICommonEnvironment& _env, int _radius, int _thr);
@@ -20,7 +22,7 @@ protected:
 	void ProcessFrame(const ICommonFrame& src, const ICommonFrame& dst);
 	ICommonVideo* source;
 
-	// T: data type to calculate total (must hold P.MaxValue * radius * 4)
 	// P: data type of each pixel
-	template<typename T, typename P> void Calculate(int width, int height, const BYTE* srcp, int srcPitch, BYTE* dstp, int dstPitch);
+	template<typename P> void CalculateInt(int width, int height, const P* src, ptrdiff_t srcPitch, P* dst, ptrdiff_t dstPitch);
+	void CalculateFloat(int width, int height, const float* src, ptrdiff_t srcPitch, float* dst, ptrdiff_t dstPitch);
 };

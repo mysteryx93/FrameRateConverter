@@ -27,10 +27,12 @@ COMMON_SRCS := \
 	$(SRC)/Common/ContinuousMaskBase.cpp \
 	$(SRC)/Common/ConvertFpsLimitBase.cpp \
 	$(SRC)/Common/merge.cpp \
+	$(SRC)/Common/kernels.cpp \
 	$(SRC)/Environments/instrset_detect.cpp
 
-AVX2_SRC := $(SRC)/Common/merge_avx2.cpp
-AVX2_OBJ := $(BUILD)/merge_avx2.o
+AVX2_OBJ := $(BUILD)/merge_avx2.o $(BUILD)/kernels_avx2.o
+# The files are empty on other CPUs, and their compilers do not know these options.
+AVX2_FLAGS := $(if $(filter x86_64% amd64% i386% i486% i586% i686%,$(shell $(CXX) -dumpmachine)),-mavx2 -mfma)
 
 AVS_SRCS := \
 	$(COMMON_SRCS) \
@@ -58,9 +60,9 @@ all: avs vs
 avs: $(AVS_SO)
 vs: $(VS_SO)
 
-$(AVX2_OBJ): $(AVX2_SRC)
+$(AVX2_OBJ): $(BUILD)/%.o: $(SRC)/Common/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -mavx2 -mfma $(INCLUDES) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(AVX2_FLAGS) $(INCLUDES) -c -o $@ $<
 
 VERSION_H := $(SRC)/Common/FrcVersion.h
 

@@ -1,11 +1,10 @@
 #include "StripeMaskBase.h"
 #include <algorithm>
-#include <vector>
 
 const char* StripeMaskBase::PluginName = "StripeMaskPass";
 
 StripeMaskBase::StripeMaskBase(ICommonVideo* _child, const ICommonEnvironment& env, int _blksize, int _blksizev, int _overlap, int _overlapv, int _thr, int _comp, int _compv, int _str, bool _lines) :
-	source(_child), blksize(_blksize), blksizev(_blksizev), overlap(_overlap), overlapv(_overlapv), thr(_thr), comp(_comp), compv(_compv), str(_str), lines(_lines)
+	source(_child), blksize(_blksize), blksizev(_blksizev), overlap(_overlap), overlapv(_overlapv), thr(_thr), comp(_comp), compv(_compv), str(_str), lines(_lines), kernels(frcKernels())
 {
 	if (!_child->IsYUV() && !_child->IsY())
 		env.ThrowError("clip must be Y or YUV format");
@@ -36,8 +35,8 @@ StripeMaskBase::~StripeMaskBase()
 
 void StripeMaskBase::ProcessFrame(const ICommonFrame& src, const ICommonFrame& dst, const ICommonEnvironment& env)
 {
-	int width = source->Width();
-	int height = source->Height();
+	const int width = source->Width();
+	const int height = source->Height();
 
 	const BYTE* srcp = src.GetReadPtr();
 	int srcPitch = src.GetStride();
@@ -46,23 +45,20 @@ void StripeMaskBase::ProcessFrame(const ICommonFrame& src, const ICommonFrame& d
 	const int dstPitch = dst.GetStride();
 	memset(dstp, 0, static_cast<size_t>(dstPitch) * height);
 
-	std::vector<BYTE> lineAvgH(width);
-	std::vector<BYTE> lineAvgV(height);
-	std::vector<PatternStep> historyH(width + 2); // +2 for the initial comparison entries
-	std::vector<PatternStep> historyV(height + 2);
+	Buffers buffers(std::max(width, height));
 
 	// Calculte current frame.
 	if (blksize > 0)
 	{
-		CalcFrame(srcp, srcPitch, dstp, dstPitch, lineAvgH.data(), historyH.data(), str, false);
+		CalcFrame(srcp, srcPitch, dstp, dstPitch, buffers, str, false);
 	}
 	if (blksizev > 0)
 	{
-		CalcFrame(srcp, srcPitch, dstp, dstPitch, lineAvgV.data(), historyV.data(), str, true);
+		CalcFrame(srcp, srcPitch, dstp, dstPitch, buffers, str, true);
 	}
 }
 
-void StripeMaskBase::CalcFrame(const BYTE* src, int srcPitch, BYTE* dst, int dstPitch, BYTE* lineAvg, PatternStep* history, BYTE strength, bool vertical)
+void StripeMaskBase::CalcFrame(const BYTE* src, int srcPitch, BYTE* dst, int dstPitch, Buffers& buffers, BYTE strength, bool vertical)
 {
 	int blk = !vertical ? blksize : blksizev;
 	int over = !vertical ? overlap : overlapv;
@@ -82,8 +78,9 @@ void StripeMaskBase::CalcFrame(const BYTE* src, int srcPitch, BYTE* dst, int dst
 		{
 			i = height - blk;
 		}
-		CalcBandAvg(src + (!vertical ? srcPitch * i : i), srcPitch, width, lineAvg, blk, vertical);
-		CalcBand(dst + (!vertical ? dstPitch * i : i), dstPitch, width, lineAvg, history, blk, strength, vertical, compFwd, compBck);
+		CalcBandAvg(src + (!vertical ? srcPitch * i : i), srcPitch, width, buffers, blk, vertical);
+		CalcContrast(buffers, width, compFwd, compBck);
+		CalcBand(dst + (!vertical ? dstPitch * i : i), dstPitch, width, buffers, blk, strength, vertical);
 		i += blk - over;
 	}
 }
@@ -91,45 +88,80 @@ void StripeMaskBase::CalcFrame(const BYTE* src, int srcPitch, BYTE* dst, int dst
 // Calculates a band with the average value of each bar on the band.
 // The result will be stored in lineAvg which must be defined with the right size.
 // Allows calculating both horizontal and vertical bands.
-void StripeMaskBase::CalcBandAvg(const BYTE* src, int pitch, int size, BYTE* lineAvg, int blk, bool vertical)
+void StripeMaskBase::CalcBandAvg(const BYTE* src, int pitch, int size, Buffers& buffers, int blk, bool vertical)
 {
-	int Sum;
-	if (!vertical)
+	BYTE* lineAvg = buffers.lineAvg.data();
+	if (blk > 257)
 	{
+		// The sums do not fit into 16 bits.
 		for (int i = 0; i < size; i++)
 		{
-			Sum = 0;
+			int Sum = 0;
 			for (int j = 0; j < blk; j++)
 			{
-				Sum += src[pitch * j];
+				Sum += vertical ? src[ptrdiff_t(pitch) * i + j] : src[ptrdiff_t(pitch) * j + i];
 			}
 			lineAvg[i] = Sum / blk;
-			src++;
+		}
+		return;
+	}
+
+	uint16_t* sums = buffers.sums.data();
+	if (!vertical)
+	{
+		memset(sums, 0, size * sizeof(uint16_t));
+		for (int j = 0; j < blk; j++)
+		{
+			kernels.addRow(sums, src + ptrdiff_t(pitch) * j, size);
 		}
 	}
 	else
 	{
-		for (int i = 0; i < size; i++)
-		{
-			Sum = 0;
-			for (int j = 0; j < blk; j++)
-			{
-				Sum += src[j];
-			}
-			lineAvg[i] = Sum / blk;
-			src += pitch;
-		}
+		kernels.sumRows(sums, src, pitch, size, blk);
+	}
+	kernels.average(lineAvg, sums, size, blk);
+}
+
+// Flags the positions where the largest and smallest of the values around it differ by at least thr.
+// Positions too close to an end for that count as a contrast of 0.
+void StripeMaskBase::CalcContrast(Buffers& buffers, int size, int before, int after)
+{
+	BYTE* flags = buffers.flags.data();
+	memset(flags, thr == 0, size);
+	const int count = size - before - after;
+	if (count > 0)
+	{
+		kernels.contrast(flags + before, buffers.lineAvg.data(), count, before + after + 1, thr);
 	}
 }
 
 // Lightens the mask with the contrast between values.
 // From the contrast lines, find and mark regular patterns
-void StripeMaskBase::CalcBand(BYTE* dst, int dstPitch, int size, BYTE* lineAvg, PatternStep* history, int blk, BYTE strength, bool vertical, int compFwd, int compBck)
+void StripeMaskBase::CalcBand(BYTE* dst, int dstPitch, int size, Buffers& buffers, int blk, BYTE strength, bool vertical)
 {
-	BYTE ValDif;
+	const BYTE* flags = buffers.flags.data();
+	// Position of the next flag with this value, size if there is none.
+	auto next = [flags, size](int i, int value)
+	{
+		const void* found = i < size ? memchr(flags + i, value, size - i) : nullptr;
+		return found ? int(static_cast<const BYTE*>(found) - flags) : size;
+	};
+
+	if (lines)
+	{
+		// Mark line contrasts.
+		for (int start = next(0, 1); start < size;)
+		{
+			const int end = next(start, 0);
+			MarkArea(dst, dstPitch, start, end, strength, blk, vertical);
+			start = next(end, 1);
+		}
+		return;
+	}
+
 	// Alternate between 'on' and 'off' after binarizing contrasts, then scan for alternating states patterns.
+	PatternStep* history = buffers.history.data();
 	bool Alt = false;
-	PatternStep AltVal;
 	int AltPos = 0;
 	history[0] = PatternStep(0, 0);
 	history[1] = PatternStep(0, 0);
@@ -138,108 +170,66 @@ void StripeMaskBase::CalcBand(BYTE* dst, int dstPitch, int size, BYTE* lineAvg, 
 	int PatternEnd = -1;
 	int PatternLength = 0; // 0=no pattern, 2=single-stripe pattern, 4=double-stripe pattern
 
-	for (int i = 0; i < size; i++)
+	for (int i = next(0, 1); i < size; i = next(i + 1, !Alt))
 	{
-		ValDif = GetDiff(lineAvg, i, size, compFwd, compBck);
+		// Build history of alternating states.
+		Alt = !Alt;
+		history[hLength++] = PatternStep(i, i - AltPos);
+		AltPos = i;
 
-		if (lines)
+		// Look through history to find patterns.
+		if (!Alt && PatternLength == 0)
 		{
-			// Mark line contrasts.
-			if (ValDif >= thr)
+			// 2 last alt match 2 previous ones, or 4 last alt match 4 previous ones.
+			if (hLength >= 8)
 			{
-				MarkArea(dst, dstPitch, i, i + 1, strength, blk, vertical);
+				PatternLength = CompareHistory(history, hLength, 4, blk) ? 4 : 0;
+			}
+			if (PatternLength == 0 && hLength >= 4)
+			{
+				PatternLength = CompareHistory(history, hLength, 2, blk) ? 2 : 0;
+			}
+			if (PatternLength > 0)
+			{
+				PatternStart = history[std::max(0, hLength - PatternLength * 2 - 2)].Pos;
 			}
 		}
-		else
+		else if (PatternLength > 0 && !CompareHistory(history, hLength, PatternLength, blk))
 		{
-			if ((ValDif >= thr && !Alt) || (ValDif < thr && Alt))
+			// Once pattern is detected, detect when pattern breaks.
+			PatternEnd = history[hLength - 3].Pos;
+			PatternLength = 0;
+			if (hLength > 6) // if hLength=6, 0-1 is blank, 2-3 is 'pattern start' and 4-5 is pattern break.
 			{
-				// Build history of alternating states.
-				Alt = !Alt;
-				history[hLength++] = PatternStep(i, i - AltPos);
-				AltPos = i;
-
-				// Look through history to find patterns.
-				if (!Alt && PatternLength == 0)
-				{
-					// 2 last alt match 2 previous ones, or 4 last alt match 4 previous ones.
-					if (hLength >= 8)
-					{
-						PatternLength = CompareHistory(history, hLength, 4, blk) ? 4 : 0;
-					}
-					if (PatternLength == 0 && hLength >= 4)
-					{
-						PatternLength = CompareHistory(history, hLength, 2, blk) ? 2 : 0;
-					}
-					if (PatternLength > 0)
-					{
-						PatternStart = history[std::max(0, hLength - PatternLength * 2 - 2)].Pos;
-					}
-				}
-				else if (PatternLength > 0 && !CompareHistory(history, hLength, PatternLength, blk))
-				{
-					// Once pattern is detected, detect when pattern breaks.
-					PatternEnd = history[hLength - 3].Pos;
-					PatternLength = 0;
-					if (hLength > 6) // if hLength=6, 0-1 is blank, 2-3 is 'pattern start' and 4-5 is pattern break.
-					{
-						MarkArea(dst, dstPitch, PatternStart, PatternEnd, strength, blk, vertical);
-					}
-				}
-				// If 2 full blocks are continuous white, mark it.
-				if (!Alt && history[hLength - 1].Length > blk * 2)
-				{
-					MarkArea(dst, dstPitch, history[hLength - 2].Pos, i, strength, blk, vertical);
-				}
+				MarkArea(dst, dstPitch, PatternStart, PatternEnd, strength, blk, vertical);
 			}
+		}
+		// If 2 full blocks are continuous white, mark it.
+		if (!Alt && history[hLength - 1].Length > blk * 2)
+		{
+			MarkArea(dst, dstPitch, history[hLength - 2].Pos, i, strength, blk, vertical);
 		}
 	}
 
-	if (!lines && PatternLength > 0)
+	if (PatternLength > 0)
 	{
 		MarkArea(dst, dstPitch, PatternStart, history[hLength - 1].Pos, strength, blk, vertical);
 	}
 }
 
-// Calculate contrast between values
-// We take the difference between the max and min of several values.
-int StripeMaskBase::GetDiff(BYTE* lineAvg, int n, int size, int compBck, int compFwd)
-{
-	if (n >= compBck && n < size - compFwd)
-	{
-		BYTE ValMin = lineAvg[n - compBck];
-		BYTE ValMax = ValMin;
-		for (int i = -compBck + 1; i <= compFwd; i++)
-		{
-			ValMin = std::min(ValMin, lineAvg[n + i]);
-			ValMax = std::max(ValMax, lineAvg[n + i]);
-		}
-		return ValMax - ValMin;
-	}
-	return 0;
-}
-
 void StripeMaskBase::MarkArea(BYTE* dst, int dstPitch, int patternStart, int patternEnd, BYTE strength, int blk, bool vertical)
 {
-	if (!vertical)
+	if (patternEnd <= patternStart)
 	{
-		for (int x = patternStart; x < patternEnd; x++)
-		{
-			for (int y = 0; y < blk; y++)
-			{
-				dst[x + dstPitch * y] = strength;
-			}
-		}
+		return;
 	}
-	else
+	const int rowStart = vertical ? patternStart : 0;
+	const int rowEnd = vertical ? patternEnd : blk;
+	const int left = vertical ? 0 : patternStart;
+	const int width = vertical ? blk : patternEnd - patternStart;
+	for (int y = rowStart; y < rowEnd; y++)
 	{
-		for (int x = patternStart; x < patternEnd; x++)
-		{
-			for (int y = 0; y < blk; y++)
-			{
-				dst[x * dstPitch + y] = strength;
-			}
-		}
+		memset(dst + ptrdiff_t(dstPitch) * y + left, strength, width);
 	}
 }
 

@@ -1,6 +1,8 @@
 #include "../Environments/Common.h"
 #include <math.h>
+#include "kernels.h"
 #include <cstring>
+#include <vector>
 
 struct PatternStep {
 	PatternStep() {};
@@ -24,10 +26,20 @@ protected:
 	void ProcessFrame(const ICommonFrame& src, const ICommonFrame& dst, const ICommonEnvironment& env);
 
 private:
-	void CalcFrame(const BYTE* src, int srcPitch, BYTE* dst, int dstPitch, BYTE* lineAvg, PatternStep* history, BYTE strength, bool vertical);
-	void CalcBandAvg(const BYTE* src, int pitch, int width, BYTE* lineAvg, int blk, bool vertical);
-	void CalcBand(BYTE* dst, int dstPitch, int size, BYTE* lineAvg, PatternStep* history, int blk, BYTE strength, bool vertical, int compFwd, int compBck);
-	int GetDiff(BYTE* lineAvg, int n, int size, int compBck, int compFwd);
+	// Rows of one frame; flags is 1 where the contrast reaches thr.
+	struct Buffers
+	{
+		std::vector<BYTE> lineAvg;
+		std::vector<BYTE> flags;
+		std::vector<uint16_t> sums;
+		std::vector<PatternStep> history;
+		Buffers(int size) : lineAvg(size), flags(size), sums(size), history(size + 2) {} // +2 for the initial comparison entries
+	};
+
+	void CalcFrame(const BYTE* src, int srcPitch, BYTE* dst, int dstPitch, Buffers& buffers, BYTE strength, bool vertical);
+	void CalcBandAvg(const BYTE* src, int pitch, int size, Buffers& buffers, int blk, bool vertical);
+	void CalcContrast(Buffers& buffers, int size, int before, int after);
+	void CalcBand(BYTE* dst, int dstPitch, int size, Buffers& buffers, int blk, BYTE strength, bool vertical);
 	void MarkArea(BYTE* dst, int dstPitch, int patternStart, int patternEnd, BYTE strength, int blk, bool vertical);
 	bool CompareHistory(PatternStep* history, int historySize, int length, int blk);
 
@@ -42,4 +54,5 @@ protected:
 	const int compv;
 	const int str;
 	const bool lines;
+	const FrcKernels& kernels;
 };

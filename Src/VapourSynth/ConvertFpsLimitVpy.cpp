@@ -115,7 +115,17 @@ const VSFrame* ConvertFpsLimitVpy::GetFrame(int n, int activationReason, void** 
 
 		auto dst = (VSFrame*)ProcessFrame(n, VpyFrame(srcCopy, api), VpyFrame(src2, api), env).Ref;
 
-		api->freeFrame(dst == srcCopy ? src2 : srcCopy);
+		if (dst != srcCopy)
+		{
+			// The next source frame is shared, its properties must not be changed.
+			api->freeFrame(srcCopy);
+			dst = api->copyFrame(src2, core);
+		}
+		api->freeFrame(src2);
+
+		VSMap* props = api->getFramePropertiesRW(dst);
+		api->mapSetInt(props, "_DurationNum", viDst.fpsDen, maReplace);
+		api->mapSetInt(props, "_DurationDen", viDst.fpsNum, maReplace);
 		return dst;
 	}
 

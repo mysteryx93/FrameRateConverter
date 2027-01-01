@@ -131,7 +131,7 @@ PVideoFrame __stdcall ConditionalFilter::GetFrame(int n, IScriptEnvironment* env
 				env->ThrowError("Conditional filter: Second expression did not return a string, as in first string expression.");
 			test_string = true;
 			test_int = true;
-			e1 = lstrcmp(e1_result.AsString(), e2_result.AsString());
+			e1 = strcmp(e1_result.AsString(), e2_result.AsString());
 			e2 = 0;
 
 		}

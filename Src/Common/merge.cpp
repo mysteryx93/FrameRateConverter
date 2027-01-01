@@ -40,16 +40,19 @@
 
 #include "merge.h"
 #include "merge_avx2.h"
+#ifdef FRC_X86
 #include <emmintrin.h>
 #include <smmintrin.h>
-#include <stdint.h>
 #include "../Avisynth/avs/alignment.h"
+#endif
+#include <stdint.h>
 
 
 /* -----------------------------------
  *     weighted_merge_chroma_yuy2
  * -----------------------------------
  */
+#ifdef FRC_X86
 static void weighted_merge_chroma_yuy2_sse2(BYTE* src, const BYTE* chroma, int pitch, int chroma_pitch, int width, int height, int weight, int invweight)
 {
 	__m128i round_mask = _mm_set1_epi32(0x4000);
@@ -412,6 +415,8 @@ static void average_plane_isse(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pi
 }
 #endif
 
+#endif // FRC_X86
+
 // for uint8_t and uint16_t
 template<typename pixel_t>
 static void average_plane_c(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
@@ -442,6 +447,7 @@ static void average_plane_c_float(BYTE* p1, const BYTE* p2, int p1_pitch, int p2
  * -----------------------------------
  */
 
+#ifdef FRC_X86
 template<bool lessthan16bit>
 void weighted_merge_planar_uint16_sse2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height, float weight_f, int weight_i, int invweight_i) {
 	AVS_UNUSED(weight_f);
@@ -660,13 +666,14 @@ void weighted_merge_planar_mmx(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pi
 }
 #endif
 
+#endif // FRC_X86
 
 template<typename pixel_t>
 void weighted_merge_planar_c(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height, float weight_f, int weight_i, int invweight_i) {
 	AVS_UNUSED(weight_f);
 	for (int y = 0; y < height; y++) {
 		for (size_t x = 0; x < rowsize / sizeof(pixel_t); x++) {
-			(reinterpret_cast<pixel_t*>(p1))[x] = ((reinterpret_cast<pixel_t*>(p1))[x] * invweight_i + (reinterpret_cast<const pixel_t*>(p2))[x] * weight_i + 32768) >> 16;
+			(reinterpret_cast<pixel_t*>(p1))[x] = (uint32_t((reinterpret_cast<pixel_t*>(p1))[x]) * uint32_t(invweight_i) + uint32_t((reinterpret_cast<const pixel_t*>(p2))[x]) * uint32_t(weight_i) + 32768u) >> 16;
 		}
 		p2 += p2_pitch;
 		p1 += p1_pitch;
@@ -715,6 +722,7 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 	invweight_i = 32767 - weight_i;
 
 	if (pixelsize == 1) {
+#ifdef FRC_X86
 		if ((cpuSupport >= ISET_AVX2) && IsPtrAligned(srcp, 32) && IsPtrAligned(otherp, 32))
 			return &weighted_merge_planar_avx2;
 		if ((cpuSupport >= ISET_SSE2) && IsPtrAligned(srcp, 16) && IsPtrAligned(otherp, 16))
@@ -723,12 +731,14 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 		if (cpuSupport >= ISET_SSE)
 			return &weighted_merge_planar_mmx;
 #endif
+#endif
 		// C: different scale!
 		weight_i = (int)(weight_f * 65535.0f + 0.5f);
 		invweight_i = 65535 - weight_i;
 		return &weighted_merge_planar_c<uint8_t>;
 	}
 	if (pixelsize == 2) {
+#ifdef FRC_X86
 		if ((cpuSupport >= ISET_AVX2) && IsPtrAligned(srcp, 32) && IsPtrAligned(otherp, 32))
 		{
 			if (bits_per_pixel == 16)
@@ -741,6 +751,7 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 				return &weighted_merge_planar_uint16_sse2<false>;
 			return &weighted_merge_planar_uint16_sse2<true>;
 		}
+#endif
 		// C: different scale!
 		weight_i = (int)(weight_f * 65535.0f + 0.5f);
 		invweight_i = 65535 - weight_i;
@@ -748,11 +759,14 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 	}
 
 	// pixelsize == 4
+#ifdef FRC_X86
 	if ((cpuSupport >= ISET_SSE2) && IsPtrAligned(srcp, 16) && IsPtrAligned(otherp, 16))
 		return &weighted_merge_planar_sse2_float;
+#endif
 	return &weighted_merge_planar_c_float;
 }
 
+#ifdef FRC_X86
 static void merge_plane(BYTE* srcp, const BYTE* otherp, int src_pitch, int other_pitch, int src_rowsize, int src_height, float weight, int pixelsize, int bits_per_pixel, ICommonEnvironment& env) {
 	int cpuSupport = env.GetCpuSupport();
 	if ((weight > 0.4961f) && (weight < 0.5039f))
@@ -806,6 +820,7 @@ static void merge_plane(BYTE* srcp, const BYTE* otherp, int src_pitch, int other
 		weighted_merge_planar(srcp, otherp, src_pitch, other_pitch, src_rowsize, src_height, weight, weight_i, invweight_i);
 	}
 }
+#endif // FRC_X86
 //
 ///****************************
 //******   Merge Chroma   *****

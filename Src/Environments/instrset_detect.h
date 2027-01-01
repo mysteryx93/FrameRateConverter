@@ -20,6 +20,11 @@
 #ifndef INSTRSET_H
 #define INSTRSET_H 125
 
+// Without FRC_X86 only the plain C code is built (ARM).
+#if !defined(FRC_NO_SIMD) && (defined(__x86_64__) || defined(__i386__) || defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
+#define FRC_X86
+#endif
+
 const int ISET_NONE = 0;    // 80386 instruction set
 const int ISET_SSE = 1;     // SSE (XMM) supported by CPU (not testing for O.S. support)
 const int ISET_SSE2 = 2;    // SSE2

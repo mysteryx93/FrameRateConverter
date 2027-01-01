@@ -39,6 +39,8 @@
 // iSSE code by Ian Brabham
 
 
+#include "../Environments/instrset_detect.h"
+#ifdef FRC_X86
 // experimental simd includes for avx2 compiled files
 #if defined (__GNUC__) && ! defined (__INTEL_COMPILER)
 #include <x86intrin.h>
@@ -349,3 +351,4 @@ void weighted_merge_planar_avx2(BYTE *p1, const BYTE *p2, int p1_pitch, int p2_p
   }
   _mm256_zeroupper();
 }
+#endif // FRC_X86

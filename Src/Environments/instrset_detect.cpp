@@ -12,6 +12,10 @@
 
 #include "instrset_detect.h"
 
+#ifndef FRC_X86
+int instrset_detect(void) { return ISET_NONE; }
+#else
+
 #ifdef VCL_NAMESPACE
 namespace VCL_NAMESPACE {
 #endif
@@ -184,3 +188,4 @@ namespace VCL_NAMESPACE {
 #ifdef VCL_NAMESPACE
 }
 #endif
+#endif // FRC_X86

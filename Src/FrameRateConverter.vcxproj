@@ -152,6 +152,8 @@
   <ItemGroup>
     <ClInclude Include="Common\merge.h" />
     <ClInclude Include="Common\merge_avx2.h" />
+    <ClInclude Include="Common\kernels.h" />
+    <ClInclude Include="Common\kernels_impl.hpp" />
     <ClInclude Include="Environments\Avisynth.hpp" />
     <ClInclude Include="Environments\Common.h" />
     <ClInclude Include="Environments\instrset_detect.h" />
@@ -182,6 +184,10 @@
     <ClCompile Include="Common\ContinuousMaskBase.cpp" />
     <ClCompile Include="Common\merge.cpp" />
     <ClCompile Include="Common\merge_avx2.cpp" />
+    <ClCompile Include="Common\kernels.cpp" />
+    <ClCompile Include="Common\kernels_avx2.cpp">
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+    </ClCompile>
     <ClCompile Include="Environments\instrset_detect.cpp" />
     <ClCompile Include="Environments\VpyFilter.hpp" />
     <ClCompile Include="Avisynth\conditional.cpp" />

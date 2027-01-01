@@ -20,9 +20,11 @@
 #ifndef INSTRSET_H
 #define INSTRSET_H 125
 
-// Without FRC_X86 only the plain C code is built (ARM).
+// FRC_X86: SSE2 and AVX2 code, FRC_NEON: NEON code, neither: only the plain C code.
 #if !defined(FRC_NO_SIMD) && (defined(__x86_64__) || defined(__i386__) || defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
 #define FRC_X86
+#elif !defined(FRC_NO_SIMD) && (defined(__aarch64__) || defined(_M_ARM64))
+#define FRC_NEON
 #endif
 
 const int ISET_NONE = 0;    // 80386 instruction set

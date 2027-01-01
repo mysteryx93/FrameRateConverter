@@ -93,6 +93,12 @@
     <ClInclude Include="Common\merge.h">
       <Filter>Common</Filter>
     </ClInclude>
+    <ClInclude Include="Common\kernels.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="Common\kernels_impl.hpp">
+      <Filter>Common</Filter>
+    </ClInclude>
     <ClInclude Include="Common\merge_avx2.h">
       <Filter>Common</Filter>
     </ClInclude>
@@ -138,6 +144,12 @@
       <Filter>Environments</Filter>
     </ClCompile>
     <ClCompile Include="Common\merge.cpp">
+      <Filter>Common</Filter>
+    </ClCompile>
+    <ClCompile Include="Common\kernels.cpp">
+      <Filter>Common</Filter>
+    </ClCompile>
+    <ClCompile Include="Common\kernels_avx2.cpp">
       <Filter>Common</Filter>
     </ClCompile>
     <ClCompile Include="Common\merge_avx2.cpp">

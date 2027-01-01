@@ -45,6 +45,9 @@
 #include <smmintrin.h>
 #include "../Avisynth/avs/alignment.h"
 #endif
+#ifdef FRC_NEON
+#include <arm_neon.h>
+#endif
 #include <stdint.h>
 
 
@@ -694,6 +697,71 @@ void weighted_merge_planar_c_float(BYTE* p1, const BYTE* p2, int p1_pitch, int p
 		p2 += p2_pitch;
 	}
 }
+
+#ifdef FRC_NEON
+/* -----------------------------------
+ *    NEON, same results as the C functions above
+ * -----------------------------------
+ */
+static uint16x4_t merge_neon(uint16x4_t a, uint16x4_t b, uint16x4_t weight, uint16x4_t invweight)
+{
+	return vrshrn_n_u32(vmlal_u16(vmull_u16(a, invweight), b, weight), 16);
+}
+
+static uint16x8_t merge_neon(uint16x8_t a, uint16x8_t b, uint16x4_t weight, uint16x4_t invweight)
+{
+	return vcombine_u16(merge_neon(vget_low_u16(a), vget_low_u16(b), weight, invweight),
+		merge_neon(vget_high_u16(a), vget_high_u16(b), weight, invweight));
+}
+
+static void weighted_merge_planar_neon(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height, float weight_f, int weight_i, int invweight_i)
+{
+	const uint16x4_t weight = vdup_n_u16(uint16_t(weight_i)), invweight = vdup_n_u16(uint16_t(invweight_i));
+	const int vectors = rowsize / 16 * 16;
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < vectors; x += 16) {
+			const uint8x16_t a = vld1q_u8(p1 + x), b = vld1q_u8(p2 + x);
+			const uint16x8_t low = merge_neon(vmovl_u8(vget_low_u8(a)), vmovl_u8(vget_low_u8(b)), weight, invweight);
+			const uint16x8_t high = merge_neon(vmovl_u8(vget_high_u8(a)), vmovl_u8(vget_high_u8(b)), weight, invweight);
+			vst1q_u8(p1 + x, vcombine_u8(vmovn_u16(low), vmovn_u16(high)));
+		}
+		weighted_merge_planar_c<uint8_t>(p1 + vectors, p2 + vectors, 0, 0, rowsize - vectors, 1, weight_f, weight_i, invweight_i);
+		p1 += p1_pitch;
+		p2 += p2_pitch;
+	}
+}
+
+static void weighted_merge_planar_uint16_neon(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height, float weight_f, int weight_i, int invweight_i)
+{
+	const uint16x4_t weight = vdup_n_u16(uint16_t(weight_i)), invweight = vdup_n_u16(uint16_t(invweight_i));
+	const int vectors = rowsize / 16 * 16;
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < vectors; x += 16) {
+			uint16_t* a = reinterpret_cast<uint16_t*>(p1 + x);
+			vst1q_u16(a, merge_neon(vld1q_u16(a), vld1q_u16(reinterpret_cast<const uint16_t*>(p2 + x)), weight, invweight));
+		}
+		weighted_merge_planar_c<uint16_t>(p1 + vectors, p2 + vectors, 0, 0, rowsize - vectors, 1, weight_f, weight_i, invweight_i);
+		p1 += p1_pitch;
+		p2 += p2_pitch;
+	}
+}
+
+static void weighted_merge_planar_float_neon(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height, float weight_f, int weight_i, int invweight_i)
+{
+	const float32x4_t weight = vdupq_n_f32(weight_f), invweight = vdupq_n_f32(1.0f - weight_f);
+	const int vectors = rowsize / 16 * 16;
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < vectors; x += 16) {
+			float* a = reinterpret_cast<float*>(p1 + x);
+			vst1q_f32(a, vaddq_f32(vmulq_f32(vld1q_f32(a), invweight), vmulq_f32(vld1q_f32(reinterpret_cast<const float*>(p2 + x)), weight)));
+		}
+		weighted_merge_planar_c_float(p1 + vectors, p2 + vectors, 0, 0, rowsize - vectors, 1, weight_f, weight_i, invweight_i);
+		p1 += p1_pitch;
+		p2 += p2_pitch;
+	}
+}
+#endif // FRC_NEON
+
 //
 //
 ///********************************************************************
@@ -735,7 +803,11 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 		// C: different scale!
 		weight_i = (int)(weight_f * 65535.0f + 0.5f);
 		invweight_i = 65535 - weight_i;
+#ifdef FRC_NEON
+		return &weighted_merge_planar_neon;
+#else
 		return &weighted_merge_planar_c<uint8_t>;
+#endif
 	}
 	if (pixelsize == 2) {
 #ifdef FRC_X86
@@ -755,7 +827,11 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 		// C: different scale!
 		weight_i = (int)(weight_f * 65535.0f + 0.5f);
 		invweight_i = 65535 - weight_i;
+#ifdef FRC_NEON
+		return &weighted_merge_planar_uint16_neon;
+#else
 		return &weighted_merge_planar_c<uint16_t>;
+#endif
 	}
 
 	// pixelsize == 4
@@ -763,7 +839,11 @@ MergeFuncPtr getMergeFunc(int bits_per_pixel, int cpuSupport, BYTE* srcp, const 
 	if ((cpuSupport >= ISET_SSE2) && IsPtrAligned(srcp, 16) && IsPtrAligned(otherp, 16))
 		return &weighted_merge_planar_sse2_float;
 #endif
+#ifdef FRC_NEON
+	return &weighted_merge_planar_float_neon;
+#else
 	return &weighted_merge_planar_c_float;
+#endif
 }
 
 #ifdef FRC_X86
